@@ -10,7 +10,7 @@ from django.middleware.csrf import get_token
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from .models import SurveyMap
+from .models import ManualWigleImport, SurveyMap
 
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
@@ -19,6 +19,40 @@ DETAIL_FIELDS = {
     "SSID", "BSSID", "Channel", "Frequency", "Security", "First seen",
     "Last seen", "Last updated", "Type", "GPS accuracy", "Signal",
 }
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "POST", "PUT", "DELETE"])
+def manual_wigle_import(request):
+    if request.headers.get("X-Ghost-Em-Owner") != str(request.user.pk):
+        return JsonResponse({"error": "The signed-in account has changed. Reload the map."}, status=403)
+
+    if request.method == "GET":
+        csv_text = ManualWigleImport.objects.filter(owner=request.user).values_list("csv_text", flat=True).first()
+        return JsonResponse({"csv": csv_text})
+
+    if request.method == "DELETE":
+        # Keep an empty record so older browser copies cannot restore a cleared import.
+        ManualWigleImport.objects.update_or_create(owner=request.user, defaults={"csv_text": ""})
+        return JsonResponse({"csv": ""})
+
+    try:
+        size = int(request.META.get("CONTENT_LENGTH") or "0")
+        if request.content_type != "text/csv" or not 0 < size <= MAX_UPLOAD_BYTES:
+            raise ValueError
+        csv_text = request.body.decode("utf-8")
+        if not csv_text.strip() or "\x00" in csv_text:
+            raise ValueError
+    except (ValueError, UnicodeError):
+        return JsonResponse({"error": "Use a UTF-8 CSV up to 2 MB."}, status=400)
+
+    if request.method == "PUT":
+        record, _ = ManualWigleImport.objects.get_or_create(owner=request.user, defaults={"csv_text": csv_text})
+        csv_text = record.csv_text
+    else:
+        ManualWigleImport.objects.update_or_create(owner=request.user, defaults={"csv_text": csv_text})
+    return JsonResponse({"csv": csv_text})
 
 
 def normalize(rows):

@@ -498,7 +498,7 @@
           <h2>Public Wi-Fi and WiGLE</h2>
           <p class="small">Public Wi-Fi shows a one-time <a href="https://data.cityofnewyork.us/d/yjub-udmw">NYC Open Data</a> snapshot for the five boroughs and <a href="https://nysl.nysed.gov/find-your-public-library?field_wifi247_value=1">New York State Library listings</a> for libraries reporting 24/7 Wi-Fi elsewhere in the state. Availability may have changed since the source was published.</p>
           <p class="small" id="publicWifiStatus" role="status">Turn on Public Wi-Fi and zoom in to see hotspot locations.</p>
-          <p class="small">Import a WiGLE CSV you have permission to use. Tap a red Wi-Fi circle for SSID and BSSID. Multiple readings from different locations can yield an approximate position. Blue circles show Bluetooth observations. Manual CSV imports are saved in this browser for your signed-in account.</p>
+          <p class="small">Import a WiGLE CSV you have permission to use. Tap a red Wi-Fi circle for SSID and BSSID. Multiple readings from different locations can yield an approximate position. Blue circles show Bluetooth observations. Signed-in members can sync their latest manual CSV across devices.</p>
           <label for="wigleMode">WiGLE display</label>
           <select id="wigleMode">
             <option value="pins" selected>Individual networks and devices</option>
@@ -1467,63 +1467,120 @@
       };
 
       const manualWifiOwner = document.body.dataset.surveyOwner;
-      const manualWifiKey = manualWifiOwner && document.body.dataset.guest === undefined
+      const manualWifiKey = manualWifiOwner
         ? "ghostem.rf-map.manual-wifi.v1." + manualWifiOwner : null;
       const manualWifiSaveStatus = $("manualWifiSaveStatus");
-      const savedWifiMessage = "CSV saved for this account on this browser.";
+      const savedWifiMessage = "CSV synced to your account.";
+      let manualWifiSnapshot;
+      let manualWifiRevision = 0;
+      let manualWifiWriting = false;
 
-      function saveManualWifi(csvText) {
-        if (!manualWifiKey) return;
+      async function requestManualWifi(method = "GET", csv) {
+        const headers = { "X-Ghost-Em-Owner": manualWifiOwner };
+        if (method !== "GET") {
+          headers["X-CSRFToken"] = document.querySelector("#addressSearch [name=csrfmiddlewaretoken]").value;
+        }
+        if (csv !== undefined) headers["Content-Type"] = "text/csv";
+        const response = await fetch("/rf-map/manual-wigle/", { method, headers, body: csv });
+        if (!response.ok || response.redirected) throw Error("Account sync failed.");
+        return (await response.json()).csv;
+      }
+
+      function applySyncedWifi(csv, fit = false) {
+        const observations = csv ? parseWigleCSV(csv) : [];
+        if (csv && !observations.length) throw Error("No valid Wi-Fi coordinates.");
+        manualWifiSnapshot = csv;
+        closeWifiDetails();
+        localWigleRows = observations;
+        if (fit && observations.length) {
+          $("wigleLayer").checked = true;
+          wigle.addTo(map);
+          saveLayerSettings();
+        }
+        refreshWigleRows(fit);
+        manualWifiSaveStatus.textContent = csv ? savedWifiMessage : "";
+      }
+
+      function setManualWifiWriting(writing) {
+        manualWifiWriting = writing;
+        $("wigleFile").disabled = writing;
+        $("clearWigle").disabled = writing;
+      }
+
+      async function restoreManualWifi() {
+        if (manualWifiWriting) return;
+        const revision = ++manualWifiRevision;
         try {
-          localStorage.setItem(manualWifiKey, csvText);
-          manualWifiSaveStatus.textContent = savedWifiMessage;
+          let csv = await requestManualWifi();
+          if (revision !== manualWifiRevision) return;
+          if (csv === null) {
+            const legacyCsv = localStorage.getItem(manualWifiKey);
+            if (legacyCsv && parseWigleCSV(legacyCsv).length) {
+              setManualWifiWriting(true);
+              try {
+                csv = await requestManualWifi("PUT", legacyCsv);
+              } finally {
+                setManualWifiWriting(false);
+              }
+            }
+          }
+          if (csv !== null && csv !== manualWifiSnapshot) applySyncedWifi(csv, manualWifiSnapshot === undefined);
         } catch {
-          manualWifiSaveStatus.textContent = "Imported for this visit. Browser storage could not save this CSV.";
+          manualWifiSaveStatus.textContent = "Could not load your synced CSV. Reload the map to retry.";
+        }
+      }
+
+      async function changeManualWifi(method, csv) {
+        ++manualWifiRevision;
+        setManualWifiWriting(true);
+        manualWifiSaveStatus.textContent = "Syncing CSV…";
+        try {
+          const saved = await requestManualWifi(method, csv);
+          applySyncedWifi(saved, method === "POST");
+        } catch {
+          manualWifiSaveStatus.textContent = "The account change could not be confirmed. Reload the map before retrying.";
+        } finally {
+          setManualWifiWriting(false);
         }
       }
 
       if (manualWifiKey) {
-        try {
-          const savedCsv = localStorage.getItem(manualWifiKey);
-          if (savedCsv) {
-            const observations = parseWigleCSV(savedCsv);
-            if (observations.length) {
-              localWigleRows = observations;
-              refreshWigleRows(false);
-              manualWifiSaveStatus.textContent = savedWifiMessage;
-            }
-          }
-        } catch {
-          manualWifiSaveStatus.textContent = "Could not restore the saved CSV. You can import it again.";
-        }
+        void restoreManualWifi();
+        window.addEventListener("focus", restoreManualWifi);
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) void restoreManualWifi();
+        });
       }
 
       $("wigleFile").onchange = async (event) => {
         const input = event.target;
         const file = input.files?.[0];
-        if (!file) return;
+        if (!file || manualWifiWriting) return;
         try {
           const csvText = await file.text();
-          if (input.files?.[0] !== file) return;
-          importWigleCsv(csvText);
-          saveManualWifi(csvText);
+          if (input.files?.[0] !== file || manualWifiWriting) return;
+          if (!manualWifiKey) {
+            importWigleCsv(csvText);
+            return;
+          }
+          if (!parseWigleCSV(csvText).length) throw Error("No Wi-Fi observations with valid coordinates.");
+          await changeManualWifi("POST", csvText);
         } catch (error) {
-          if (input.files?.[0] !== file) return;
-          $("wigleStatus").textContent = "Import error: " + error.message;
+          if (input.files?.[0] === file) $("wigleStatus").textContent = "Import error: " + error.message;
+        } finally {
+          if (input.files?.[0] === file) input.value = "";
         }
       };
+
       $("clearWigle").onclick = () => {
-        closeWifiDetails();
-        localWigleRows = [];
+        if (manualWifiWriting) return;
         $("wigleFile").value = "";
         if (manualWifiKey) {
-          try {
-            localStorage.removeItem(manualWifiKey);
-            manualWifiSaveStatus.textContent = "";
-          } catch {
-            manualWifiSaveStatus.textContent = "Cleared from the map. The browser could not remove the saved CSV.";
-          }
+          void changeManualWifi("DELETE");
+          return;
         }
+        closeWifiDetails();
+        localWigleRows = [];
         refreshWigleRows(false);
       };
       if (syncStatus) {

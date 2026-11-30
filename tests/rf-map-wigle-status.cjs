@@ -23,10 +23,11 @@ test("WiGLE status follows visibility, display mode, and clearing", async () => 
   const page = {};
   vm.runInNewContext(code, {
     window: page,
+    document: { body: { dataset: { guest: "" } } },
     $: (id) => id === "surveySyncStatus" ? null : controls[id] ??= {},
     wigle: { clearLayers() { markers.length = 0; }, addTo() {} },
     map: { on: (event, callback) => { handlers[event] = callback; }, getZoom: () => zoom, getBounds: () => bounds, fitBounds() {}, distance: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * 100000, latLngToLayerPoint: ([lat, lon]) => ({ x: lon * 1000, y: lat * 1000 }), layerPointToLatLng: ({ x, y }) => [y / 1000, x / 1000] },
-    L: { latLngBounds: () => bounds, circleMarker: marker, point: (x, y) => ({ x, y }), polyline: () => ({ addTo() {} }) },
+    L: { latLngBounds: () => bounds, circleMarker: marker, circle: marker, point: (x, y) => ({ x, y }), polyline: () => ({ addTo() {} }) },
     splitCSVRow: (row) => row.split(","),
     saveLayerSettings() {},
     safe: (value) => value,
@@ -67,13 +68,11 @@ test("WiGLE status follows visibility, display mode, and clearing", async () => 
   const combined = csv + "\nSecond network,42,-76,WIFI";
   assert.equal(page.ghostEmImportWigleCsv(combined), 2);
   assert.match(controls.wigleStatus.textContent, /2 individual devices in view/);
-  assert.notDeepEqual(markers[0].position, markers[1].position);
-  assert.equal(markers[0].options.fillColor, "#f02c38");
+  assert.equal(markers.length, 1);
+  assert.deepEqual(Array.from(markers[0].position), [42, -76]);
   markers[0].tap();
   assert.equal(controls.wifiDetails.hidden, false);
   assert.match(controls.wifiDetailsContent.innerHTML, /Test network/);
-  assert.doesNotMatch(controls.wifiDetailsContent.innerHTML, /Second network/);
-  markers[1].tap();
   assert.match(controls.wifiDetailsContent.innerHTML, /Second network/);
   handlers.moveend();
   assert.equal(controls.wifiDetails.hidden, false);
