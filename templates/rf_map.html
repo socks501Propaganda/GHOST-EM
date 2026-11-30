@@ -1316,32 +1316,29 @@
       }
 
       function addDeviceCircle(lat, lon, rows, heading, options = {}) {
-        const { bluetooth = false, samples = 0, displayPoint = null } = options;
+        const { bluetooth = false, mixed = false, samples = 0 } = options;
         const entries = rows.map((row) => {
+          const isBluetoothDevice = row.bluetooth ?? bluetooth;
           const label = observationField(row, "SSID") || "Unavailable";
           const metadata = row.details.filter(([name]) => name !== "SSID")
             .map(([name, value]) => {
-              const field = bluetooth && name === "BSSID" ? "Bluetooth address" : name;
+              const field = isBluetoothDevice && name === "BSSID" ? "Bluetooth address" : name;
               return safe(field) + ": " + safe(value);
             }).join("<br>");
-          return "<strong>" + (bluetooth ? "Device name: " : "SSID: ") + safe(label) + "</strong>" +
+          return "<strong>" + (isBluetoothDevice ? "Device name: " : "SSID: ") + safe(label) + "</strong>" +
             (metadata ? "<br>" + metadata : "");
         });
         const name = observationField(rows[0], "SSID") || observationField(rows[0], "BSSID");
-        const label = rows.length === 1 ? name || "Observation" : rows.length + " Wi-Fi observations";
-        if (displayPoint) {
-          L.polyline([[lat, lon], displayPoint], {
-            color: bluetooth ? "#67c5ff" : "#ff6666", weight: 1, opacity: .55, interactive: false,
-          }).addTo(wigle);
-        }
-        L.circleMarker(displayPoint || [lat, lon], {
-          radius: Math.min(8, 5 + Math.log2(rows.length)),
-          color: bluetooth ? "#67c5ff" : "#ff5757",
-          fillColor: bluetooth ? "#219efa" : "#f02c38",
-          weight: 1.5, opacity: .9, fillOpacity: .44, bubblingMouseEvents: false,
+        const label = rows.length === 1 ? name || "Observation" : rows.length + " observations";
+        L.circle([lat, lon], {
+          radius: Math.min(40, 24 + 4 * Math.log2(rows.length)),
+          stroke: false,
+          fillColor: mixed ? "#b56bff" : bluetooth ? "#219efa" : "#f02c38",
+          fillOpacity: .58, bubblingMouseEvents: false,
         }).bindTooltip(safe(label)).on("click", () => {
           const context = samples ? "<br>Approximate position from " + samples + " signal readings." : "";
-          $("wifiDetailsHeading").textContent = bluetooth ? "Bluetooth observation details" : "Wi-Fi observation details";
+          $("wifiDetailsHeading").textContent = mixed ? "Device observation details"
+            : bluetooth ? "Bluetooth observation details" : "Wi-Fi observation details";
           $("wifiDetailsContent").innerHTML = "<strong>" + heading + "</strong><br>" +
             lat.toFixed(5) + ", " + lon.toFixed(5) + context + "<br>" + entries.join("<hr>");
           $("wifiDetails").hidden = false;
@@ -1349,37 +1346,21 @@
       }
 
       function drawDevicePlots(plots) {
-        const occupied = new Map();
-        const nextOffset = new Map();
-        const spacing = 24;
+        const locations = new Map();
         for (const plot of plots) {
-          const { lat, lon, bluetooth, samples } = plot;
-          const origin = map.latLngToLayerPoint([lat, lon]);
-          const key = origin.x + "," + origin.y;
-          let index = nextOffset.get(key) || 0;
-          let point;
-          for (;;) {
-            const radius = spacing * Math.sqrt(index);
-            const angle = index * 2.399963;
-            point = { x: origin.x + radius * Math.cos(angle), y: origin.y + radius * Math.sin(angle) };
-            const col = Math.floor(point.x / spacing), row = Math.floor(point.y / spacing);
-            let overlaps = false;
-            for (let x = col - 1; x <= col + 1; x++) {
-              for (let y = row - 1; y <= row + 1; y++) {
-                const other = occupied.get(x + "," + y);
-                if (other && Math.hypot(point.x - other.x, point.y - other.y) < spacing) overlaps = true;
-              }
-            }
-            if (!overlaps && !occupied.has(col + "," + row)) {
-              occupied.set(col + "," + row, point);
-              break;
-            }
-            index++;
-          }
-          nextOffset.set(key, index + 1);
-          const displayPoint = index ? map.layerPointToLatLng(L.point(point.x, point.y)) : null;
-          const heading = samples ? "Estimated access point" : "Reception location";
-          addDeviceCircle(lat, lon, [plot], heading, { bluetooth, samples, displayPoint });
+          const key = plot.lat + "," + plot.lon;
+          if (!locations.has(key)) locations.set(key, []);
+          locations.get(key).push(plot);
+        }
+        for (const rows of locations.values()) {
+          const { lat, lon, samples } = rows[0];
+          const bluetooth = rows.every((plot) => plot.bluetooth);
+          const mixed = !bluetooth && rows.some((plot) => plot.bluetooth);
+          const heading = rows.length > 1 ? "Devices at this location"
+            : samples ? "Estimated access point" : "Reception location";
+          addDeviceCircle(lat, lon, rows, heading, {
+            bluetooth, mixed, samples: rows.length === 1 ? samples : 0,
+          });
         }
       }
 
