@@ -500,9 +500,10 @@
           <p class="small">Import a WiGLE CSV you have permission to use. Tap a red Wi-Fi circle for SSID and BSSID. Multiple readings from different locations can yield an approximate position. Blue circles show Bluetooth observations. Files selected here stay in your browser.</p>
           <label for="wigleMode">WiGLE display</label>
           <select id="wigleMode">
-            <option value="pins">Individual devices</option>
-            <option value="density">Observation density</option>
+            <option value="pins" selected>Individual networks and devices</option>
+            <option value="density">Observation density (small areas)</option>
           </select>
+          <p class="small">Individual Wi-Fi dots use readings from multiple locations when available. A single reading marks where your device received the signal.</p>
           <label for="wigleFile">WiGLE CSV file</label>
           <input id="wigleFile" type="file" accept=".csv,text/csv" />
           <button class="secondary" id="clearWigle" disabled>Clear WiGLE layer</button>
@@ -1167,8 +1168,8 @@
         const grid = new Map();
         for (const observation of observations) {
           const { lat, lon } = observation;
-          const y = Math.floor(lat * 100);
-          const x = Math.floor(lon * 100);
+          const y = Math.floor(lat * 1000);
+          const x = Math.floor(lon * 1000);
           const key = y + "," + x;
           if (!grid.has(key)) grid.set(key, { latitudeSum: 0, longitudeSum: 0, rows: [] });
           const bucket = grid.get(key);
@@ -1287,11 +1288,11 @@
           const strongest = rows[0];
           const bluetooth = isBluetooth(strongest);
           const measured = { ...strongest, bluetooth, samples: 0 };
-          if (bluetooth || rows.length < 3 || !Number.isFinite(signalDbm(strongest))) return measured;
+          if (bluetooth || rows.length < 2 || !Number.isFinite(signalDbm(strongest))) return measured;
 
           const samples = [];
           for (const row of rows) {
-            if (!Number.isFinite(signalDbm(row)) || map.distance([strongest.lat, strongest.lon], [row.lat, row.lon]) > 1000) continue;
+            if (!Number.isFinite(signalDbm(row)) || map.distance([strongest.lat, strongest.lon], [row.lat, row.lon]) > 250) continue;
             const accuracy = Number(observationField(row, "GPS accuracy"));
             if (accuracy > 30) continue;
             const spacing = Math.max(12, accuracy || 0);
@@ -1299,7 +1300,7 @@
             samples.push(row);
             if (samples.length === 32) break;
           }
-          if (samples.length < 3) return measured;
+          if (samples.length < 2) return measured;
 
           let latitude = 0, longitudeOffset = 0, totalWeight = 0;
           for (const sample of samples) {
@@ -1316,8 +1317,8 @@
       }
 
       function addDeviceCircle(lat, lon, rows, heading, options = {}) {
-        const { bluetooth = false, mixed = false, samples = 0 } = options;
-        const entries = rows.map((row) => {
+        const { bluetooth = false, mixed = false, samples = 0, area = false } = options;
+        const entries = area ? [] : rows.map((row) => {
           const isBluetoothDevice = row.bluetooth ?? bluetooth;
           const label = observationField(row, "SSID") || "Unavailable";
           const metadata = row.details.filter(([name]) => name !== "SSID")
@@ -1331,7 +1332,7 @@
         const name = observationField(rows[0], "SSID") || observationField(rows[0], "BSSID");
         const label = rows.length === 1 ? name || "Observation" : rows.length + " observations";
         L.circle([lat, lon], {
-          radius: Math.min(40, 24 + 4 * Math.log2(rows.length)),
+          radius: area ? Math.min(22, 14 + 2 * Math.log2(rows.length)) : 9,
           stroke: false,
           fillColor: mixed ? "#b56bff" : bluetooth ? "#219efa" : "#f02c38",
           fillOpacity: .58, bubblingMouseEvents: false,
@@ -1340,7 +1341,8 @@
           $("wifiDetailsHeading").textContent = mixed ? "Device observation details"
             : bluetooth ? "Bluetooth observation details" : "Wi-Fi observation details";
           $("wifiDetailsContent").innerHTML = "<strong>" + heading + "</strong><br>" +
-            lat.toFixed(5) + ", " + lon.toFixed(5) + context + "<br>" + entries.join("<hr>");
+            lat.toFixed(5) + ", " + lon.toFixed(5) + context + "<br>" +
+            (area ? rows.length + " Wi-Fi observations. Select Individual networks and devices to inspect each network." : entries.join("<hr>"));
           $("wifiDetails").hidden = false;
         }).addTo(wigle);
       }
@@ -1390,7 +1392,7 @@
           wigle.clearLayers();
         }
 
-        for (const { lat, lon, rows } of areas) addDeviceCircle(lat, lon, rows, "Reception area");
+        for (const { lat, lon, rows } of areas) addDeviceCircle(lat, lon, rows, "Reception area", { area: true });
         const viewport = map.getBounds();
         const visible = map.getZoom() >= 12 ? plots.filter(({ lat, lon }) => viewport.contains([lat, lon])) : [];
         drawDevicePlots(visible.slice(0, 2000));
