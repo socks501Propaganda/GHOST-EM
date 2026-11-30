@@ -157,6 +157,15 @@ def public_wifi_snapshot(request):
     return response
 
 
+@require_safe
+def ny_tower_snapshot(request):
+    dataset = Path(__file__).resolve().parent / "data" / "ny-tower-snapshot.json.gz"
+    response = FileResponse(dataset.open("rb"), content_type="application/json")
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return response
+
+
 US_STATE_NAMES = dict(zip(
     "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN "
     "MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(),
@@ -613,6 +622,8 @@ urlpatterns = [
     path("rf-map/sign-out/", LogoutView.as_view(next_page="/login/?next=/rf-map/"), name="rf_map_sign_out"),
     path("rf-map/address-search/", login_required(search_address), name="rf_address_search"),
     path("rf-map/public-wifi/", login_required(public_wifi_snapshot)),
+    path("rf-map/ny-towers/", login_required(ny_tower_snapshot)),
+    path("rf-map/guest/ny-towers/", ny_tower_snapshot),
     path("rf-map/cbrs/protection-areas/", login_required(cbrs_protection_areas)),
     path("rf-map/guest/", guest_rf_map, name="guest_rf_map"),
     path("rf-map/guest/address-search/", search_address, {"guest": True}, name="guest_rf_address_search"),

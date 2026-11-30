@@ -451,10 +451,11 @@
       <div class="map-tools" aria-label="RF map tools">
         <section class="tool-panel">
           <h2>Infrastructure data</h2>
-          <button id="load">↻ Load mapped towers</button
+          <button id="load">↻ Load additional towers</button
           ><button id="reset" class="secondary">Fit region</button>
+          <p class="small" id="nyTowerStatus" role="status">Loading the New York tower snapshot…</p>
           <div id="status" role="status">
-            Load mapped towers to search the visible area using public tower datasets.
+            Load additional towers to search the visible area, including outside New York.
           </div>
           <div>
             <span class="metric"><b id="towerCount">0</b>Mapped sites</span
@@ -736,7 +737,17 @@
         };
       }
 
+      let newYorkTowerSites = [];
+      const newYorkTowerIds = new Set();
+
+      function redrawForViewport() {
+        if (newYorkTowerSites.length) redraw();
+      }
+
       function redraw() {
+        const viewport = map.getBounds().pad(.15);
+        const visibleSites = newYorkTowerSites.filter(({ lat, lon }) => viewport.contains([lat, lon]))
+          .concat(sites.filter((site) => site.source !== "HIFLD" || !newYorkTowerIds.has(site.id)));
         physical.clearLayers();
         imported.clearLayers();
         coverage.clearLayers();
@@ -745,7 +756,7 @@
         $("radiusLabel").textContent = r / 1000;
         $("opacityLabel").textContent = Math.round(opacity * 100);
         if ($("sites").checked)
-          for (const s of sites) {
+          for (const s of visibleSites) {
             const details = towerDescriptions(s);
             L.circleMarker([s.lat, s.lon], {
               radius: 6,
@@ -778,7 +789,7 @@
               )
               .addTo(imported);
         if ($("heat").checked) {
-          for (const s of sites)
+          for (const s of visibleSites)
             L.circle([s.lat, s.lon], {
               radius: r,
               stroke: false,
@@ -795,8 +806,8 @@
               interactive: false,
             }).addTo(coverage);
         }
-        $("towerCount").textContent = sites.length;
-        $("cellularCount").textContent = sites.filter((site) => site.cellular).length;
+        $("towerCount").textContent = visibleSites.length;
+        $("cellularCount").textContent = visibleSites.filter((site) => site.cellular).length;
         $("cellCount").textContent = cells.length;
       }
       const layerIds = ["sites", "heat", "cells", "publicWifiLayer", "wigleLayer", "bluetoothLayer", "surveyLayer", "federalCbrs", "fssCbrs", "legacyCbrs"];
@@ -933,7 +944,11 @@
         });
         const data = await fetchTowerData(towerLayer + "?" + params, 8000);
         if (!Array.isArray(data.features)) throw Error("Invalid U.S. tower layer response");
-        const sites = data.features.map(({ geometry, attributes = {} }) => ({
+        return { sites: parseUsTowerFeatures(data.features), limited: data.exceededTransferLimit === true };
+      }
+
+      function parseUsTowerFeatures(features) {
+        return features.map(({ geometry, attributes = {} }) => ({
           lat: geometry?.y,
           lon: geometry?.x,
           cellular: true,
@@ -946,8 +961,24 @@
           source: "HIFLD",
           id: String(attributes.OBJECTID),
         })).filter(({ lat, lon }) => Number.isFinite(lat) && Number.isFinite(lon));
-        return { sites, limited: data.exceededTransferLimit === true };
       }
+
+      async function loadNewYorkTowerSnapshot() {
+        try {
+          const snapshot = await fetchTowerData("ny-towers/", 12000);
+          newYorkTowerSites = parseUsTowerFeatures(snapshot.features);
+          if (!newYorkTowerSites.length) throw Error("Empty New York tower snapshot");
+          for (const site of newYorkTowerSites) newYorkTowerIds.add(site.id);
+          $("nyTowerStatus").textContent = newYorkTowerSites.length +
+            " New York tower records from HIFLD • Snapshot " + snapshot.date;
+          redraw();
+        } catch {
+          $("nyTowerStatus").textContent = "New York tower snapshot could not load. Refresh to retry.";
+        }
+      }
+
+      map.on("moveend", redrawForViewport);
+      void loadNewYorkTowerSnapshot();
 
       async function requestOSMSites(bounds, endpoint) {
         const bb = bounds.join(",");
