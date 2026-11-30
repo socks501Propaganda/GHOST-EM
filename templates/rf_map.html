@@ -497,7 +497,7 @@
           <h2>Public Wi-Fi and WiGLE</h2>
           <p class="small">Public Wi-Fi shows a one-time <a href="https://data.cityofnewyork.us/d/yjub-udmw">NYC Open Data</a> snapshot for the five boroughs and <a href="https://nysl.nysed.gov/find-your-public-library?field_wifi247_value=1">New York State Library listings</a> for libraries reporting 24/7 Wi-Fi elsewhere in the state. Availability may have changed since the source was published.</p>
           <p class="small" id="publicWifiStatus" role="status">Turn on Public Wi-Fi and zoom in to see hotspot locations.</p>
-          <p class="small">Import a WiGLE CSV you have permission to use. Tap a red Wi-Fi circle for SSID and BSSID. Multiple readings from different locations can yield an approximate position. Blue circles show Bluetooth observations. Files selected here stay in your browser.</p>
+          <p class="small">Import a WiGLE CSV you have permission to use. Tap a red Wi-Fi circle for SSID and BSSID. Multiple readings from different locations can yield an approximate position. Blue circles show Bluetooth observations. Manual CSV imports are saved in this browser for your signed-in account.</p>
           <label for="wigleMode">WiGLE display</label>
           <select id="wigleMode">
             <option value="pins" selected>Individual networks and devices</option>
@@ -508,6 +508,7 @@
           <input id="wigleFile" type="file" accept=".csv,text/csv" />
           <button class="secondary" id="clearWigle" disabled>Clear WiGLE layer</button>
           <p class="small" id="wigleStatus" role="status"></p>
+          <p class="small" id="manualWifiSaveStatus" role="status"></p>
           {% if not guest %}
             <p class="small">Imports from the Ghost-Em app sync to this account.</p>
             <p class="small" id="surveySyncStatus" role="status"></p>
@@ -1434,6 +1435,38 @@
         return count;
       };
 
+      const manualWifiOwner = document.body.dataset.surveyOwner;
+      const manualWifiKey = manualWifiOwner && document.body.dataset.guest === undefined
+        ? "ghostem.rf-map.manual-wifi.v1." + manualWifiOwner : null;
+      const manualWifiSaveStatus = $("manualWifiSaveStatus");
+      const savedWifiMessage = "CSV saved for this account on this browser.";
+
+      function saveManualWifi(csvText) {
+        if (!manualWifiKey) return;
+        try {
+          localStorage.setItem(manualWifiKey, csvText);
+          manualWifiSaveStatus.textContent = savedWifiMessage;
+        } catch {
+          manualWifiSaveStatus.textContent = "Imported for this visit. Browser storage could not save this CSV.";
+        }
+      }
+
+      if (manualWifiKey) {
+        try {
+          const savedCsv = localStorage.getItem(manualWifiKey);
+          if (savedCsv) {
+            const observations = parseWigleCSV(savedCsv);
+            if (observations.length) {
+              localWigleRows = observations;
+              refreshWigleRows(false);
+              manualWifiSaveStatus.textContent = savedWifiMessage;
+            }
+          }
+        } catch {
+          manualWifiSaveStatus.textContent = "Could not restore the saved CSV. You can import it again.";
+        }
+      }
+
       $("wigleFile").onchange = async (event) => {
         const input = event.target;
         const file = input.files?.[0];
@@ -1442,6 +1475,7 @@
           const csvText = await file.text();
           if (input.files?.[0] !== file) return;
           importWigleCsv(csvText);
+          saveManualWifi(csvText);
         } catch (error) {
           if (input.files?.[0] !== file) return;
           $("wigleStatus").textContent = "Import error: " + error.message;
@@ -1451,6 +1485,14 @@
         closeWifiDetails();
         localWigleRows = [];
         $("wigleFile").value = "";
+        if (manualWifiKey) {
+          try {
+            localStorage.removeItem(manualWifiKey);
+            manualWifiSaveStatus.textContent = "";
+          } catch {
+            manualWifiSaveStatus.textContent = "Cleared from the map. The browser could not remove the saved CSV.";
+          }
+        }
         refreshWigleRows(false);
       };
       if (syncStatus) {
