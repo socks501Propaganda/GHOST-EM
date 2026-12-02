@@ -47,6 +47,8 @@ if not settings.configured:
 
     settings.configure(
         DEBUG=False,
+        GHOST_MESSAGES_SMS_PILOT=os.environ.get("GHOST_MESSAGES_SMS_PILOT") == "1",
+        GHOST_MESSAGES_PILOT=os.environ.get("GHOST_MESSAGES_PILOT") == "1",
         SECRET_KEY=os.environ["SECRET_KEY"],
         ROOT_URLCONF=__name__,
         ALLOWED_HOSTS=allowed_hosts,
@@ -62,6 +64,7 @@ if not settings.configured:
             "django.contrib.contenttypes",
             "django.contrib.sessions",
             "rf_surveys",
+            "ghost_messages",
         ],
         DATABASES={
             "default": dj_database_url.config(
@@ -602,7 +605,14 @@ def promote_account(request, account_id):
 
 from rf_surveys.views import manual_wigle_import, survey_map, survey_uplink
 
+from ghost_messages.views import messaging
+from ghost_messages.phone_registration import phone_registration
+from ghost_messages.profile import messaging_profile
+
 urlpatterns = [
+    path("messages/phone/<str:action>/", phone_registration),
+    path("messages/profile/<str:action>/", messaging_profile),
+    path("messages/pilot/<str:action>/", messaging),
     path("", index),
     path(
         "login/",

@@ -1,0 +1,51 @@
+from hashlib import sha256
+from secrets import compare_digest, token_urlsafe
+
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from .models import MessagingDevice
+
+MAX_PUBLIC_IDENTITY_BYTES = 4096
+
+
+def require_active_account(account):
+    if not account.is_authenticated or not account.is_active:
+        raise PermissionDenied("An active account is required.")
+
+
+def register(*, owner, public_identity):
+    require_active_account(owner)
+    if not isinstance(public_identity, bytes) or not 1 <= len(public_identity) <= MAX_PUBLIC_IDENTITY_BYTES:
+        raise ValidationError("Invalid public identity size.")
+    token = token_urlsafe(32)
+    device = MessagingDevice.objects.create(
+        owner=owner, public_identity=public_identity,
+        token_digest=sha256(token.encode("ascii")).hexdigest(),
+    )
+    return device, token
+
+
+def verify_device_token(device, token):
+    if not isinstance(token, str) or len(token) != 43 or not token.isascii():
+        raise PermissionDenied("Invalid messaging device credential.")
+    presented = sha256(token.encode("ascii")).hexdigest()
+    if not compare_digest(presented, device.token_digest):
+        raise PermissionDenied("Invalid messaging device credential.")
+
+
+def owned_active_device(owner, device_id, *, lock=False):
+    require_active_account(owner)
+    devices = MessagingDevice.objects.select_for_update() if lock else MessagingDevice.objects
+    device = devices.filter(pk=device_id, owner=owner, revoked_at__isnull=True).first()
+    if device is None:
+        raise PermissionDenied("An active device owned by this account is required.")
+    return device
+
+
+@transaction.atomic
+def revoke(*, owner, device_id):
+    device = owned_active_device(owner, device_id, lock=True)
+    device.revoked_at = timezone.now()
+    device.save(update_fields=["revoked_at"])
