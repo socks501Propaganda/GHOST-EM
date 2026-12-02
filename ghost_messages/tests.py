@@ -34,6 +34,17 @@ class DeviceDirectoryTests(TestCase):
         verify_device_token(current, new_token)
 
 
+    def test_expired_and_preexisting_tokens_are_rejected(self):
+        from django.utils import timezone
+
+        owner = get_user_model().objects.create_user("expiring")
+        device, token = register(owner=owner, public_identity=b"key")
+        for expiry in (None, timezone.now()):
+            device.token_expires_at = expiry
+            with self.assertRaises(PermissionDenied):
+                verify_device_token(device, token)
+
+
     @override_settings(GHOST_MESSAGES_PILOT=True)
     def test_old_message_storage_actions_are_unavailable(self):
         owner = get_user_model().objects.create_user("sender")

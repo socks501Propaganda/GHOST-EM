@@ -11,6 +11,7 @@ class MessagingDevice(models.Model):
     )
     public_identity = models.BinaryField()
     token_digest = models.CharField(max_length=64, editable=False)
+    token_expires_at = models.DateTimeField(null=True, editable=False)
     registered_at = models.DateTimeField(auto_now_add=True)
     revoked_at = models.DateTimeField(null=True)
 

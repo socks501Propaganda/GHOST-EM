@@ -1,3 +1,4 @@
+from datetime import timedelta
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 
@@ -24,16 +25,18 @@ def register(*, owner, public_identity):
     get_user_model().objects.select_for_update().only("pk").get(pk=owner.pk)
     token = token_urlsafe(32)
     digest = sha256(token.encode("ascii")).hexdigest()
+    expires_at = timezone.now() + timedelta(hours=1)
     device = MessagingDevice.objects.filter(
         owner=owner, public_identity=public_identity, revoked_at__isnull=True,
     ).order_by("-registered_at", "id").first()
     if device is None:
         device = MessagingDevice.objects.create(
-            owner=owner, public_identity=public_identity, token_digest=digest,
+            owner=owner, public_identity=public_identity, token_digest=digest, token_expires_at=expires_at,
         )
     else:
         device.token_digest = digest
-        device.save(update_fields=["token_digest"])
+        device.token_expires_at = expires_at
+        device.save(update_fields=["token_digest", "token_expires_at"])
     return device, token
 
 
@@ -41,7 +44,8 @@ def verify_device_token(device, token):
     if not isinstance(token, str) or len(token) != 43 or not token.isascii():
         raise PermissionDenied("Invalid messaging device credential.")
     presented = sha256(token.encode("ascii")).hexdigest()
-    if not compare_digest(presented, device.token_digest):
+    if (device.token_expires_at is None or device.token_expires_at <= timezone.now()
+            or not compare_digest(presented, device.token_digest)):
         raise PermissionDenied("Invalid messaging device credential.")
 
 

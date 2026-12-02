@@ -7,6 +7,7 @@ from uuid import UUID
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.utils import timezone
 
 from .devices import verify_device_token
 from .models import MessagingDevice
@@ -34,7 +35,7 @@ def authenticate(device_id, token):
 def device_is_active(device_id, token_digest):
     return MessagingDevice.objects.filter(
         pk=device_id, token_digest=token_digest, revoked_at__isnull=True, owner__is_active=True,
-        owner__verifiedmessagingnumber__isnull=False,
+        owner__verifiedmessagingnumber__isnull=False, token_expires_at__gt=timezone.now(),
     ).exists()
 
 
