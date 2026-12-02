@@ -511,6 +511,10 @@ if os.environ.get("RENDER_EXTERNAL_HOSTNAME") and os.environ.get("DATABASE_URL")
     from rf_surveys.deploy import migrate_survey_storage
 
     migrate_survey_storage()
+    if settings.GHOST_MESSAGES_SMS_PILOT or settings.GHOST_MESSAGES_PILOT:
+        from ghost_messages.deploy import migrate_messaging_storage
+
+        migrate_messaging_storage()
 
 from django.contrib.auth import SESSION_KEY, get_user_model
 from django.contrib.auth.forms import UserCreationForm
