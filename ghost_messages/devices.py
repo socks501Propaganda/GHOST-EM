@@ -1,6 +1,7 @@
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -15,15 +16,24 @@ def require_active_account(account):
         raise PermissionDenied("An active account is required.")
 
 
+@transaction.atomic
 def register(*, owner, public_identity):
     require_active_account(owner)
     if not isinstance(public_identity, bytes) or not 1 <= len(public_identity) <= MAX_PUBLIC_IDENTITY_BYTES:
         raise ValidationError("Invalid public identity size.")
+    get_user_model().objects.select_for_update().only("pk").get(pk=owner.pk)
     token = token_urlsafe(32)
-    device = MessagingDevice.objects.create(
-        owner=owner, public_identity=public_identity,
-        token_digest=sha256(token.encode("ascii")).hexdigest(),
-    )
+    digest = sha256(token.encode("ascii")).hexdigest()
+    device = MessagingDevice.objects.filter(
+        owner=owner, public_identity=public_identity, revoked_at__isnull=True,
+    ).order_by("-registered_at", "id").first()
+    if device is None:
+        device = MessagingDevice.objects.create(
+            owner=owner, public_identity=public_identity, token_digest=digest,
+        )
+    else:
+        device.token_digest = digest
+        device.save(update_fields=["token_digest"])
     return device, token
 
 

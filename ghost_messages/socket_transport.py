@@ -27,12 +27,13 @@ def authenticate(device_id, token):
     if device is None:
         raise PermissionDenied
     verify_device_token(device, token)
+    return device.token_digest
 
 
 @sync_to_async
-def device_is_active(device_id):
+def device_is_active(device_id, token_digest):
     return MessagingDevice.objects.filter(
-        pk=device_id, revoked_at__isnull=True, owner__is_active=True,
+        pk=device_id, token_digest=token_digest, revoked_at__isnull=True, owner__is_active=True,
         owner__verifiedmessagingnumber__isnull=False,
     ).exists()
 
@@ -54,7 +55,7 @@ async def websocket(scope, receive, send):
             raise ValueError
         credentials = json.loads(raw)
         device = UUID(credentials["device"])
-        await authenticate(device, credentials["token"])
+        token_digest = await authenticate(device, credentials["token"])
     except (TimeoutError, PermissionDenied, ValueError, KeyError, TypeError, AttributeError):
         await send({"type": "websocket.close", "code": 1008})
         return
@@ -62,7 +63,7 @@ async def websocket(scope, receive, send):
     write_lock = asyncio.Lock()
 
     async def deliver(sender, body):
-        if not await device_is_active(device):
+        if not await device_is_active(device, token_digest):
             raise OSError("Destination unavailable")
         async with write_lock:
             await send({"type": "websocket.send", "bytes": sender.bytes + body})
@@ -91,7 +92,7 @@ async def websocket(scope, receive, send):
             if count > 8:
                 await status("rate-limited")
                 continue
-            if not await device_is_active(device):
+            if not await device_is_active(device, token_digest):
                 await send({"type": "websocket.close", "code": 1008})
                 return
             recipient = UUID(bytes=frame[:16])

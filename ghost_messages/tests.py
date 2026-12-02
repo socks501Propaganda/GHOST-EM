@@ -24,6 +24,16 @@ class DeviceDirectoryTests(TestCase):
         with self.assertRaises(PermissionDenied):
             owned_active_device(owner, device.pk)
 
+    def test_same_active_identity_keeps_device_id_and_rotates_token(self):
+        owner = get_user_model().objects.create_user("returning")
+        previous, old_token = register(owner=owner, public_identity=b"public-key")
+        current, new_token = register(owner=owner, public_identity=b"public-key")
+        self.assertEqual(previous.pk, current.pk)
+        with self.assertRaises(PermissionDenied):
+            verify_device_token(current, old_token)
+        verify_device_token(current, new_token)
+
+
     @override_settings(GHOST_MESSAGES_PILOT=True)
     def test_old_message_storage_actions_are_unavailable(self):
         owner = get_user_model().objects.create_user("sender")
